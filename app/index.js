@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
   KeyboardAvoidingView,
   Platform,
+  Modal,
 } from "react-native";
 
 import { useRouter, Link } from "expo-router";
