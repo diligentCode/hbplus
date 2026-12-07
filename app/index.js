@@ -1,3 +1,5 @@
+import { Modal } from "react-native";
+import HeartbeatLoader from "../components/HeartbeatLoader";
 import {
   View,
   Text,
@@ -10,14 +12,14 @@ import {
   useWindowDimensions,
   KeyboardAvoidingView,
   Platform,
-  Modal,
 } from "react-native";
-
-import { useRouter, Link } from "expo-router";
+import { useState, useEffect } from "react";
+import { Link } from "expo-router";
+import { loginUser, loginWithGoogle } from "../services/authService";
+import { AuthGate } from "../context/AuthContext";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path } from "react-native-svg";
-import { useState, useEffect, useRef } from "react";
 
 const COLORS = {
   primary: "#183D32",
@@ -53,7 +55,7 @@ function GoogleIcon() {
 }
 
 function BrandPanel() {
-  const scale = useRef(new Animated.Value(1)).current;
+  const [scale] = useState(() => new Animated.Value(1));
   const useNativeDriver = Platform.OS !== "web";
 
   useEffect(() => {
@@ -127,43 +129,71 @@ function BrandPanel() {
 }
 
 export default function LoginScreen() {
-  const router = useRouter();
-  const { width } = useWindowDimensions();
+  return (
+    <AuthGate guest>
+      <LoginForm />
+    </AuthGate>
+  );
+}
 
+function LoginForm() {
+  const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [focusedInput, setFocusedInput] = useState("");
-  const [message, setMessage] = useState("");
 
   function isValidEmail(email) {
     const regex = /^[a-zA-Z0-9_%+-]+(?:\.[a-zA-Z0-9_%+-]+)*@hbplus\.fit$/i;
     return regex.test(email.trim());
   }
 
-  function handleLogin() {
+  async function handleLogin() {
+    if (loading) return;
+    setError("");
+
     if (!email.trim() || !password) {
-      setMessage("Please enter your email and password.");
+      setError("Please enter your email and password.");
       return;
     }
-    if (email && !isValidEmail(email)) {
-      setMessage("Please enter a valid @hbplus.fit email.");
+    if (!isValidEmail(email)) {
+      setError("Please enter a valid @hbplus.fit email.");
       return;
-    } else {
-      setMessage("");
     }
 
-    if (password.length <= 5) {
-      setMessage("Password length cannot be less than 5");
-    }
+    setLoading(true);
 
-    setMessage("Authentication will be connected later.");
+    try {
+      await loginUser(email, password);
+    } catch (caughtError) {
+      setError(
+        caughtError instanceof Error ? caughtError.message : "Unable to sign in.",
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function handleGoogleLogin() {
-    setMessage("Google sign-in will be connected later.");
+  async function handleGoogleLogin() {
+    if (loading) return;
+    setError("");
+    setLoading(true);
+
+    try {
+      await loginWithGoogle();
+    } catch (caughtError) {
+      setError(
+        caughtError instanceof Error
+          ? caughtError.message
+          : "Unable to sign in with Google.",
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -209,9 +239,11 @@ export default function LoginScreen() {
                 autoCorrect={false}
                 autoComplete="email"
                 accessibilityLabel="Email address"
+                editable={!loading}
                 value={email}
                 onChangeText={(text) => {
                   setEmail(text);
+                  setError("");
                 }}
                 onFocus={() => setFocusedInput("email")}
                 onBlur={() => setFocusedInput("")}
@@ -233,10 +265,11 @@ export default function LoginScreen() {
                   autoCorrect={false}
                   autoComplete="current-password"
                   accessibilityLabel="Password"
+                  editable={!loading}
                   value={password}
                   onChangeText={(text) => {
                     setPassword(text);
-                    setMessage("");
+                    setError("");
                   }}
                   onFocus={() => setFocusedInput("password")}
                   onBlur={() => setFocusedInput("")}
@@ -246,6 +279,7 @@ export default function LoginScreen() {
 
                 <Pressable
                   onPress={() => setShowPassword((previous) => !previous)}
+                  disabled={loading}
                   style={styles.eyeButton}
                   accessibilityRole="button"
                   accessibilityLabel={
@@ -260,19 +294,26 @@ export default function LoginScreen() {
                 </Pressable>
               </View>
 
-              {message !== "" && (
-                <Text style={styles.errorText}>{message}</Text>
+              {error !== "" && (
+                <Text accessibilityRole="alert" style={styles.errorText}>
+                  {error}
+                </Text>
               )}
 
               <Pressable
                 accessibilityRole="button"
                 onPress={handleLogin}
+                disabled={loading}
+                accessibilityState={{ disabled: loading, busy: loading }}
                 style={({ pressed }) => [
                   styles.primaryButton,
+                  loading && styles.disabled,
                   pressed && styles.pressed,
                 ]}
               >
-                <Text style={styles.primaryButtonText}>Sign in</Text>
+                <Text style={styles.primaryButtonText}>
+                  {loading ? "Signing in…" : "Sign in"}
+                </Text>
               </Pressable>
 
               <View style={styles.divider}>
@@ -286,8 +327,11 @@ export default function LoginScreen() {
               <Pressable
                 accessibilityRole="button"
                 onPress={handleGoogleLogin}
+                disabled={loading}
+                accessibilityState={{ disabled: loading, busy: loading }}
                 style={({ pressed }) => [
                   styles.googleButton,
+                  loading && styles.disabled,
                   pressed && styles.pressed,
                 ]}
               >
@@ -299,44 +343,25 @@ export default function LoginScreen() {
               </Pressable>
 
               <View style={styles.registerRow}>
-                <Text style={styles.registerText}>Don't have an account?</Text>
+                <Text style={styles.registerText}>Don’t have an account?</Text>
 
-                <Link href="/register" style={styles.registerLink}>
-                  Sign up
-                </Link>
-              </View>
-
-              <View style={styles.devSection}>
-                <Text style={styles.devLabel}>Temporary navigation</Text>
-
-                <View style={styles.devButtonRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => router.push("/user")}
-                    style={({ pressed }) => [
-                      styles.devButton,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.devButtonText}>User dashboard</Text>
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => router.push("/admin")}
-                    style={({ pressed }) => [
-                      styles.devButton,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.devButtonText}>Admin dashboard</Text>
-                  </Pressable>
-                </View>
+                {loading ? (
+                  <Text style={[styles.registerLink, styles.disabled]}>Sign up</Text>
+                ) : (
+                  <Link href="/register" style={styles.registerLink}>
+                    Sign up
+                  </Link>
+                )}
               </View>
             </View>
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      <Modal visible={loading} transparent animationType="none" onRequestClose={() => {}}>
+        <View style={{ flex: 1, backgroundColor: "#FFFFFF", justifyContent: "center", alignItems: "center" }}>
+          <HeartbeatLoader size={56} message="Signing in..." />
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -491,7 +516,7 @@ const styles = StyleSheet.create({
 
     ...Platform.select({
       web: {
-        outlineStyle: "none",
+        outlineWidth: 0,
       },
     }),
   },
@@ -520,20 +545,13 @@ const styles = StyleSheet.create({
 
     ...Platform.select({
       web: {
-        outlineStyle: "none",
+        outlineWidth: 0,
       },
     }),
   },
 
   eyeButton: {
     padding: 14,
-  },
-
-  message: {
-    fontSize: 12,
-    color: COLORS.muted,
-    marginBottom: 15,
-    lineHeight: 18,
   },
 
   primaryButton: {
@@ -552,6 +570,10 @@ const styles = StyleSheet.create({
 
   pressed: {
     opacity: 0.75,
+  },
+
+  disabled: {
+    opacity: 0.5,
   },
 
   divider: {
@@ -608,41 +630,4 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
   },
 
-  devSection: {
-    borderTopWidth: 1,
-    borderColor: COLORS.border,
-    borderStyle: "dashed",
-    marginTop: 30,
-    paddingTop: 18,
-  },
-
-  devLabel: {
-    textAlign: "center",
-    fontSize: 11,
-    color: COLORS.muted,
-    marginBottom: 12,
-  },
-
-  devButtonRow: {
-    flexDirection: "row",
-    gap: 10,
-  },
-
-  devButton: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 7,
-    paddingVertical: 12,
-    paddingHorizontal: 5,
-  },
-
-  devButtonText: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: COLORS.primary,
-    textAlign: "center",
-  },
 });

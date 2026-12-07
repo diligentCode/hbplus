@@ -1,3 +1,5 @@
+import { Modal } from "react-native";
+import HeartbeatLoader from "../components/HeartbeatLoader";
 import {
   Text,
   View,
@@ -13,9 +15,11 @@ import {
 } from "react-native";
 
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter, Link } from "expo-router";
+import { Link } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
+import { AuthGate } from "../context/AuthContext";
+import { registerUser } from "../services/authService";
 
 const COLORS = {
   primary: "#183D32",
@@ -35,7 +39,7 @@ function isValidEmail(email) {
 }
 
 function BrandPanel() {
-  const scale = useRef(new Animated.Value(1)).current;
+  const [scale] = useState(() => new Animated.Value(1));
 
   useEffect(() => {
     const useNativeDriver = Platform.OS !== "web";
@@ -110,11 +114,19 @@ function BrandPanel() {
 }
 
 export default function CreateAccount() {
-  const router = useRouter();
+  return (
+    <AuthGate guest>
+      <RegistrationForm />
+    </AuthGate>
+  );
+}
+
+function RegistrationForm() {
   const { width } = useWindowDimensions();
 
   const isDesktop = width >= 900;
 
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -125,6 +137,11 @@ export default function CreateAccount() {
   const [focusedInput, setFocusedInput] = useState("");
 
   const [submitted, setSubmitted] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const nameError = submitted && !fullName.trim();
 
   const emailError = (submitted || email.length > 0) && !isValidEmail(email);
 
@@ -138,8 +155,15 @@ export default function CreateAccount() {
   const passwordsMatch =
     confirmPassword.length > 0 && password === confirmPassword;
 
-  function handleRegister() {
+  async function handleRegister() {
+    if (loading) return;
     setSubmitted(true);
+    setError("");
+    setMessage("");
+
+    if (!fullName.trim()) {
+      return;
+    }
 
     if (!isValidEmail(email)) {
       return;
@@ -153,7 +177,29 @@ export default function CreateAccount() {
       return;
     }
 
-    router.replace("/");
+    setLoading(true);
+
+    try {
+      const result = await registerUser(fullName, email, password);
+      if (!result.session) {
+        setSubmitted(false);
+        setPassword("");
+        setConfirmPassword("");
+        setMessage(
+          Platform.OS === "web"
+            ? "Check your inbox to confirm your email. Open the confirmation link in this same browser."
+            : "Check your inbox to confirm your email. Open the confirmation link on this device.",
+        );
+      }
+    } catch (caughtError) {
+      setError(
+        caughtError instanceof Error
+          ? caughtError.message
+          : "Unable to create your account.",
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -186,6 +232,36 @@ export default function CreateAccount() {
               </Text>
 
               <View style={styles.field}>
+                <Text style={styles.label}>Full name</Text>
+
+                <TextInput
+                  style={[
+                    styles.input,
+                    focusedInput === "fullName" && styles.inputFocused,
+                    nameError && styles.inputError,
+                  ]}
+                  placeholder="Enter your full name"
+                  placeholderTextColor="#929A95"
+                  autoCapitalize="words"
+                  autoComplete="name"
+                  accessibilityLabel="Full name"
+                  maxLength={100}
+                  editable={!loading}
+                  value={fullName}
+                  onChangeText={(text) => {
+                    setFullName(text);
+                    setError("");
+                  }}
+                  onFocus={() => setFocusedInput("fullName")}
+                  onBlur={() => setFocusedInput("")}
+                />
+
+                {nameError && (
+                  <Text style={styles.errorText}>Please enter your full name.</Text>
+                )}
+              </View>
+
+              <View style={styles.field}>
                 <Text style={styles.label}>Email address</Text>
 
                 <TextInput
@@ -201,8 +277,13 @@ export default function CreateAccount() {
                   autoCorrect={false}
                   autoComplete="email"
                   accessibilityLabel="Email address"
+                  editable={!loading}
                   value={email}
-                  onChangeText={setEmail}
+                  onChangeText={(text) => {
+                    setEmail(text);
+                    setError("");
+                    setMessage("");
+                  }}
                   onFocus={() => setFocusedInput("email")}
                   onBlur={() => setFocusedInput("")}
                 />
@@ -233,14 +314,19 @@ export default function CreateAccount() {
                     autoCorrect={false}
                     autoComplete="new-password"
                     accessibilityLabel="Password"
+                    editable={!loading}
                     value={password}
-                    onChangeText={setPassword}
+                    onChangeText={(text) => {
+                      setPassword(text);
+                      setError("");
+                    }}
                     onFocus={() => setFocusedInput("password")}
                     onBlur={() => setFocusedInput("")}
                   />
 
                   <Pressable
                     style={styles.eyeButton}
+                    disabled={loading}
                     onPress={() => setShowPassword((previous) => !previous)}
                     accessibilityRole="button"
                     accessibilityLabel={
@@ -281,8 +367,12 @@ export default function CreateAccount() {
                     autoCorrect={false}
                     autoComplete="new-password"
                     accessibilityLabel="Confirm password"
+                    editable={!loading}
                     value={confirmPassword}
-                    onChangeText={setConfirmPassword}
+                    onChangeText={(text) => {
+                      setConfirmPassword(text);
+                      setError("");
+                    }}
                     onFocus={() => setFocusedInput("confirmPassword")}
                     onBlur={() => setFocusedInput("")}
                     returnKeyType="go"
@@ -291,6 +381,7 @@ export default function CreateAccount() {
 
                   <Pressable
                     style={styles.eyeButton}
+                    disabled={loading}
                     onPress={() =>
                       setShowConfirmPassword((previous) => !previous)
                     }
@@ -332,28 +423,60 @@ export default function CreateAccount() {
                 )}
               </View>
 
+              {error !== "" && (
+                <Text
+                  accessibilityRole="alert"
+                  style={[styles.errorText, styles.statusMessage]}
+                >
+                  {error}
+                </Text>
+              )}
+
+              {message !== "" && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[styles.successText, styles.statusMessage]}
+                >
+                  {message}
+                </Text>
+              )}
+
               <Pressable
                 accessibilityRole="button"
                 onPress={handleRegister}
+                disabled={loading}
+                accessibilityState={{ disabled: loading, busy: loading }}
                 style={({ pressed }) => [
                   styles.primaryButton,
+                  loading && styles.disabled,
                   pressed && styles.pressed,
                 ]}
               >
-                <Text style={styles.primaryButtonText}>Create account</Text>
+                <Text style={styles.primaryButtonText}>
+                  {loading ? "Creating account…" : "Create account"}
+                </Text>
               </Pressable>
 
               <View style={styles.loginRow}>
                 <Text style={styles.loginText}>Already have an account?</Text>
 
-                <Link href="/" replace style={styles.loginLink}>
-                  Sign in
-                </Link>
+                {loading ? (
+                  <Text style={[styles.loginLink, styles.disabled]}>Sign in</Text>
+                ) : (
+                  <Link href="/" replace style={styles.loginLink}>
+                    Sign in
+                  </Link>
+                )}
               </View>
             </View>
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      <Modal visible={loading} transparent animationType="none" onRequestClose={() => {}}>
+        <View style={{ flex: 1, backgroundColor: "#FFFFFF", justifyContent: "center", alignItems: "center" }}>
+          <HeartbeatLoader size={56} message="Creating account..." />
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -504,7 +627,7 @@ const styles = StyleSheet.create({
 
     ...Platform.select({
       web: {
-        outlineStyle: "none",
+        outlineWidth: 0,
       },
     }),
   },
@@ -536,7 +659,7 @@ const styles = StyleSheet.create({
 
     ...Platform.select({
       web: {
-        outlineStyle: "none",
+        outlineWidth: 0,
       },
     }),
   },
@@ -571,6 +694,11 @@ const styles = StyleSheet.create({
     color: COLORS.success,
   },
 
+  statusMessage: {
+    lineHeight: 20,
+    marginBottom: 16,
+  },
+
   primaryButton: {
     height: 52,
     backgroundColor: COLORS.primary,
@@ -588,6 +716,10 @@ const styles = StyleSheet.create({
 
   pressed: {
     opacity: 0.75,
+  },
+
+  disabled: {
+    opacity: 0.5,
   },
 
   loginRow: {

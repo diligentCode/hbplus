@@ -12,7 +12,10 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { AuthGate, useAuth } from "../context/AuthContext";
+import { logoutUser } from "../services/authService";
+import { deleteOwnAccount, getServices } from "../services/userService";
 
 const COLORS = {
   primary: "#183D32",
@@ -26,96 +29,71 @@ const COLORS = {
   error: "#DC2626",
 };
 
-const MOCK_DB = {
-  user: {
-    id: "u1",
-    name: "Alex",
-    email: "alex@hbplus.fit",
-    role: "user",
+// Pathways are informational content. Services below are loaded from the database.
+const PATHWAYS = [
+  {
+    id: 1,
+    title: "Pain Management",
+    category: "Body",
+    icon: "pulse-outline",
   },
-
-  services: [
-    {
-      id: "s1",
-      title: "1:1 Physical Fitness",
-      description: "Personalised online workouts guided by expert coaches.",
-      icon: "barbell-outline",
-      category: "Body",
-      color: "#E9EFE9",
-    },
-    {
-      id: "s2",
-      title: "Nutrition Consultation",
-      description: "Expert nutritional guidance tailored to your lifestyle.",
-      icon: "nutrition-outline",
-      category: "Gut",
-      color: "#F1F3DF",
-    },
-    {
-      id: "s3",
-      title: "1:1 Therapy & Coaching",
-      description:
-        "Professional support for emotional wellbeing and personal growth.",
-      icon: "heart-outline",
-      category: "Mind",
-      color: "#F1EAF3",
-    },
-  ],
-
-  pathways: [
-    {
-      id: 1,
-      title: "Pain Management",
-      category: "Body",
-      icon: "pulse-outline",
-    },
-    {
-      id: 2,
-      title: "Weight Management",
-      category: "Body · Gut",
-      icon: "scale-outline",
-    },
-    {
-      id: 3,
-      title: "Pre and Post Natal",
-      category: "Body · Mind · Gut",
-      icon: "heart-circle-outline",
-    },
-    {
-      id: 4,
-      title: "Lifestyle Management",
-      category: "Body · Mind · Gut",
-      icon: "leaf-outline",
-    },
-    {
-      id: 5,
-      title: "Deep Healing",
-      category: "Mind",
-      icon: "flower-outline",
-    },
-    {
-      id: 6,
-      title: "Injury Management",
-      category: "Body",
-      icon: "medkit-outline",
-    },
-    {
-      id: 7,
-      title: "Sports Ready",
-      category: "Body",
-      icon: "football-outline",
-    },
-  ],
-};
+  {
+    id: 2,
+    title: "Weight Management",
+    category: "Body · Gut",
+    icon: "scale-outline",
+  },
+  {
+    id: 3,
+    title: "Pre and Post Natal",
+    category: "Body · Mind · Gut",
+    icon: "heart-circle-outline",
+  },
+  {
+    id: 4,
+    title: "Lifestyle Management",
+    category: "Body · Mind · Gut",
+    icon: "leaf-outline",
+  },
+  {
+    id: 5,
+    title: "Deep Healing",
+    category: "Mind",
+    icon: "flower-outline",
+  },
+  {
+    id: 6,
+    title: "Injury Management",
+    category: "Body",
+    icon: "medkit-outline",
+  },
+  {
+    id: 7,
+    title: "Sports Ready",
+    category: "Body",
+    icon: "football-outline",
+  },
+];
 
 function ServiceCard({ service, cardWidth }) {
   return (
     <View style={[styles.serviceCard, { width: cardWidth }]}>
-      <View style={[styles.serviceIcon, { backgroundColor: service.color }]}>
-        <Ionicons name={service.icon} size={28} color={COLORS.primary} />
+      <View
+        style={[
+          styles.serviceIcon,
+          { backgroundColor: service.color || COLORS.lightGreen },
+        ]}
+      >
+        <Ionicons
+          name={service.icon || "fitness-outline"}
+          size={28}
+          color={COLORS.primary}
+        />
       </View>
 
-      <Text style={styles.categoryLabel}>{service.category.toUpperCase()}</Text>
+      <Text style={styles.categoryLabel}>
+        {(service.category || "Wellness").toUpperCase()}
+      </Text>
 
       <Text style={styles.serviceTitle}>{service.title}</Text>
 
@@ -158,13 +136,60 @@ function PathwayCard({ pathway, cardWidth }) {
 }
 
 export default function UserDashboard() {
+  return (
+    <AuthGate role="user">
+      <UserDashboardContent />
+    </AuthGate>
+  );
+}
+
+function UserDashboardContent() {
   const router = useRouter();
+  const { user, profile } = useAuth();
   const { width } = useWindowDimensions();
 
-  const [data] = useState(MOCK_DB);
+  const [services, setServices] = useState([]);
+  const [servicesLoading, setServicesLoading] = useState(true);
+  const [servicesError, setServicesError] = useState("");
+  const [reloadCount, setReloadCount] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [accountAction, setAccountAction] = useState("");
+  const [accountError, setAccountError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [accountDeleted, setAccountDeleted] = useState(false);
 
-  const { user, services, pathways } = data;
+  const displayName = profile?.full_name || user?.email?.split("@")[0] || "Member";
+  const email = user?.email || profile?.email || "";
+  const accountBusy = accountAction !== "";
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadServices() {
+      try {
+        const result = await getServices();
+        if (active) setServices(result);
+      } catch (error) {
+        if (active) {
+          setServicesError(error.message || "Could not load services.");
+        }
+      } finally {
+        if (active) setServicesLoading(false);
+      }
+    }
+
+    loadServices();
+
+    return () => {
+      active = false;
+    };
+  }, [reloadCount]);
+
+  function retryServices() {
+    setServicesLoading(true);
+    setServicesError("");
+    setReloadCount((count) => count + 1);
+  }
 
   const isDesktop = width >= 900;
   const isTablet = width >= 600;
@@ -175,9 +200,58 @@ export default function UserDashboard() {
 
   const profileRight = Math.max(20, (width - 1140) / 2 + 20);
 
-  function handleLogout() {
-    setProfileOpen(false);
-    router.replace("/");
+  async function handleLogout() {
+    if (accountBusy) return;
+
+    setAccountAction("logout");
+    setAccountError("");
+
+    try {
+      await logoutUser();
+      router.replace("/");
+    } catch (error) {
+      setAccountError(
+        accountDeleted
+          ? "Your account was deleted, but signing out did not finish. Please retry signing out."
+          : error.message || "Could not sign out. Please try again.",
+      );
+    } finally {
+      setAccountAction("");
+    }
+  }
+
+  async function handleDeleteAccount() {
+    if (accountBusy || accountDeleted || !confirmDelete) return;
+
+    setAccountAction("delete");
+    setAccountError("");
+
+    // The database uses your signed-in identity; no user ID is sent by this page.
+    try {
+      await deleteOwnAccount();
+    } catch (error) {
+      setAccountError(
+        error.message || "Could not delete your account. Please try again.",
+      );
+      setAccountAction("");
+      return;
+    }
+
+    setAccountDeleted(true);
+    setConfirmDelete(false);
+    setAccountAction("logout");
+
+    // Deletion succeeded. If sign-out fails, retry only sign-out, never deletion.
+    try {
+      await logoutUser();
+      router.replace("/");
+    } catch {
+      setAccountError(
+        "Your account was deleted, but signing out did not finish. Please retry signing out.",
+      );
+    } finally {
+      setAccountAction("");
+    }
   }
 
   return (
@@ -197,9 +271,13 @@ export default function UserDashboard() {
                 profileOpen && styles.activeProfileButton,
               ]}
               onPress={() => setProfileOpen((prev) => !prev)}
+              disabled={accountBusy || accountDeleted}
               accessibilityRole="button"
               accessibilityLabel="Toggle profile"
-              accessibilityState={{ expanded: profileOpen }}
+              accessibilityState={{
+                expanded: profileOpen,
+                disabled: accountBusy || accountDeleted,
+              }}
             >
               <Ionicons
                 name="person-outline"
@@ -219,7 +297,7 @@ export default function UserDashboard() {
             <View style={styles.welcomeSection}>
               <Text style={styles.eyebrow}>YOUR WELLNESS SPACE</Text>
 
-              <Text style={styles.heading}>Welcome, {user.name}.</Text>
+              <Text style={styles.heading}>Welcome, {displayName}.</Text>
 
               <Text style={styles.subtitle}>
                 Discover a healthier and more balanced you.
@@ -277,15 +355,32 @@ export default function UserDashboard() {
                 Personalised support for every part of your wellness journey.
               </Text>
 
-              <View style={styles.cardGrid}>
-                {services.map((service) => (
-                  <ServiceCard
-                    key={service.id}
-                    service={service}
-                    cardWidth={serviceWidth}
-                  />
-                ))}
-              </View>
+              {servicesLoading ? (
+                <Text style={styles.statusText} accessibilityLiveRegion="polite">
+                  Loading services…
+                </Text>
+              ) : servicesError ? (
+                <View style={styles.statusBox}>
+                  <Text style={styles.errorText} accessibilityRole="alert">
+                    {servicesError}
+                  </Text>
+                  <Pressable onPress={retryServices} accessibilityRole="button">
+                    <Text style={styles.contactLink}>Try again</Text>
+                  </Pressable>
+                </View>
+              ) : services.length === 0 ? (
+                <Text style={styles.statusText}>No services available yet.</Text>
+              ) : (
+                <View style={styles.cardGrid}>
+                  {services.map((service) => (
+                    <ServiceCard
+                      key={service.id}
+                      service={service}
+                      cardWidth={serviceWidth}
+                    />
+                  ))}
+                </View>
+              )}
             </View>
 
             <View style={styles.section}>
@@ -296,7 +391,7 @@ export default function UserDashboard() {
               </Text>
 
               <View style={styles.cardGrid}>
-                {pathways.map((pathway) => (
+                {PATHWAYS.map((pathway) => (
                   <PathwayCard
                     key={pathway.id}
                     pathway={pathway}
@@ -347,6 +442,7 @@ export default function UserDashboard() {
             <Pressable
               style={styles.profileBackdrop}
               onPress={() => setProfileOpen(false)}
+              disabled={accountBusy || accountDeleted}
               accessibilityLabel="Close profile"
             />
 
@@ -361,13 +457,14 @@ export default function UserDashboard() {
                 </View>
 
                 <View style={styles.profileInfo}>
-                  <Text style={styles.profileName}>{user.name}</Text>
+                  <Text style={styles.profileName}>{displayName}</Text>
 
-                  <Text style={styles.profileEmail}>{user.email}</Text>
+                  <Text style={styles.profileEmail}>{email}</Text>
                 </View>
 
                 <Pressable
                   onPress={() => setProfileOpen(false)}
+                  disabled={accountBusy || accountDeleted}
                   style={styles.closeButton}
                   accessibilityLabel="Close profile menu"
                 >
@@ -381,10 +478,24 @@ export default function UserDashboard() {
 
               <View style={styles.menuDivider} />
 
+              {accountDeleted && (
+                <Text style={styles.statusText} accessibilityLiveRegion="polite">
+                  Your account has been deleted.
+                </Text>
+              )}
+
+              {accountError !== "" && (
+                <Text style={styles.errorText} accessibilityRole="alert">
+                  {accountError}
+                </Text>
+              )}
+
               <Pressable
-                style={styles.logoutButton}
+                style={[styles.logoutButton, accountBusy && styles.pressed]}
                 onPress={handleLogout}
+                disabled={accountBusy}
                 accessibilityRole="button"
+                accessibilityState={{ disabled: accountBusy }}
               >
                 <Ionicons
                   name="log-out-outline"
@@ -392,8 +503,66 @@ export default function UserDashboard() {
                   color={COLORS.error}
                 />
 
-                <Text style={styles.logoutText}>Log out</Text>
+                <Text style={styles.logoutText}>
+                  {accountAction === "logout"
+                    ? "Signing out…"
+                    : accountDeleted
+                      ? "Retry sign out"
+                      : "Log out"}
+                </Text>
               </Pressable>
+
+              {!accountDeleted && (
+                <>
+                  <View style={styles.menuDivider} />
+
+                  {confirmDelete ? (
+                    <View style={styles.confirmation}>
+                      <Text style={styles.confirmationTitle}>Delete your account?</Text>
+                      <Text style={styles.statusText}>
+                        Your account and profile will be permanently deleted. This cannot be undone.
+                      </Text>
+                      <View style={styles.confirmationActions}>
+                        <Pressable
+                          style={styles.cancelButton}
+                          onPress={() => {
+                            setConfirmDelete(false);
+                            setAccountError("");
+                          }}
+                          disabled={accountBusy}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.cancelText}>Cancel</Text>
+                        </Pressable>
+                        <Pressable
+                          style={[styles.deleteButton, accountBusy && styles.pressed]}
+                          onPress={handleDeleteAccount}
+                          disabled={accountBusy}
+                          accessibilityRole="button"
+                          accessibilityState={{ disabled: accountBusy }}
+                        >
+                          <Text style={styles.deleteText}>
+                            {accountAction === "delete" ? "Deleting…" : "Delete account"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : (
+                    <Pressable
+                      style={styles.logoutButton}
+                      onPress={() => {
+                        setAccountError("");
+                        setConfirmDelete(true);
+                      }}
+                      disabled={accountBusy}
+                      accessibilityRole="button"
+                    >
+                      <Ionicons name="trash-outline" size={22} color={COLORS.error} />
+                      <Text style={styles.logoutText}>Delete my account</Text>
+                    </Pressable>
+                  )}
+                </>
+              )}
             </View>
           </>
         )}
@@ -731,7 +900,7 @@ const styles = StyleSheet.create({
   },
 
   profileBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0, 0, 0, 0.04)",
     zIndex: 10,
   },
@@ -807,6 +976,70 @@ const styles = StyleSheet.create({
   logoutText: {
     color: COLORS.error,
     fontSize: 14,
+    fontWeight: "600",
+  },
+
+  statusBox: {
+    padding: 18,
+    backgroundColor: COLORS.white,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+
+  statusText: {
+    color: COLORS.muted,
+    fontSize: 13,
+    lineHeight: 20,
+  },
+
+  errorText: {
+    color: COLORS.error,
+    fontSize: 13,
+    lineHeight: 20,
+    marginBottom: 10,
+  },
+
+  confirmation: {
+    gap: 10,
+  },
+
+  confirmationTitle: {
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+
+  confirmationActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+
+  cancelButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+
+  cancelText: {
+    color: COLORS.primary,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+
+  deleteButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 7,
+    backgroundColor: COLORS.error,
+  },
+
+  deleteText: {
+    color: COLORS.white,
+    fontSize: 13,
     fontWeight: "600",
   },
 

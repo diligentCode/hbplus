@@ -6,13 +6,18 @@ import {
   TextInput,
   ScrollView,
   StyleSheet,
+  Alert,
+  Platform,
   useWindowDimensions,
 } from "react-native";
 
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { AuthGate, useAuth } from "../context/AuthContext";
+import { logoutUser } from "../services/authService";
+import { getServices, getUsers } from "../services/userService";
 
 const COLORS = {
   primary: "#183D32",
@@ -25,59 +30,22 @@ const COLORS = {
   error: "#DC2626",
 };
 
-const MOCK_DB = {
-  admin: {
-    id: "a1",
-    name: "Administrator",
-    email: "admin@hbplus.fit",
-    role: "admin",
-  },
+const SKIPPED_FEATURE_MESSAGE =
+  "These features became too complex to implement in this short so i Fing skipped them , u have problem? Implement urself!!!";
 
-  users: [
-    {
-      id: "u1",
-      name: "Rahul Sharma",
-      email: "rahul@hbplus.fit",
-      role: "user",
-    },
-    {
-      id: "u2",
-      name: "Priya Singh",
-      email: "priya@hbplus.fit",
-      role: "user",
-    },
-    {
-      id: "u3",
-      name: "Aman Verma",
-      email: "aman@hbplus.fit",
-      role: "user",
-    },
-  ],
+function showSkippedFeature() {
+  if (Platform.OS === "web") {
+    window.alert(SKIPPED_FEATURE_MESSAGE);
+  } else {
+    Alert.alert("Not implemented", SKIPPED_FEATURE_MESSAGE);
+  }
+}
 
-  services: [
-    {
-      id: "s1",
-      title: "1:1 Physical Fitness",
-      category: "Body",
-    },
-    {
-      id: "s2",
-      title: "Nutrition Consultation",
-      category: "Gut",
-    },
-    {
-      id: "s3",
-      title: "1:1 Therapy & Coaching",
-      category: "Mind",
-    },
-  ],
-};
-
-const MODULES = [
+const MODULES = /** @type {const} */ ([
   { name: "Overview", icon: "grid-outline" },
   { name: "Users", icon: "people-outline" },
   { name: "Services", icon: "fitness-outline" },
-];
+]);
 
 function StatCard({ title, value, icon }) {
   return (
@@ -91,7 +59,7 @@ function StatCard({ title, value, icon }) {
   );
 }
 
-function ActionButton({ icon, color, onPress, label }) {
+function ActionButton({ icon, color = COLORS.primary, onPress, label }) {
   return (
     <Pressable
       style={styles.iconButton}
@@ -99,12 +67,12 @@ function ActionButton({ icon, color, onPress, label }) {
       accessibilityRole="button"
       accessibilityLabel={label}
     >
-      <Ionicons name={icon} size={20} color={color || COLORS.primary} />
+      <Ionicons name={icon} size={20} color={color} />
     </Pressable>
   );
 }
 
-function DataList({ items, onEdit, onDelete }) {
+function DataList({ items, onEdit = undefined, onDelete = undefined }) {
   return (
     <View style={styles.listCard}>
       {items.length === 0 && (
@@ -120,7 +88,9 @@ function DataList({ items, onEdit, onDelete }) {
           ]}
         >
           <View style={styles.listDetails}>
-            <Text style={styles.listTitle}>{item.name || item.title}</Text>
+            <Text style={styles.listTitle}>
+              {item.full_name || item.title || item.email || "Member"}
+            </Text>
 
             <Text style={styles.muted} numberOfLines={1}>
               {item.email || item.category}
@@ -130,7 +100,7 @@ function DataList({ items, onEdit, onDelete }) {
           {onEdit && (
             <ActionButton
               icon="create-outline"
-              label={`Edit ${item.name || item.title}`}
+              label={`Edit ${item.full_name || item.title || item.email}`}
               onPress={() => onEdit(item.id)}
             />
           )}
@@ -139,7 +109,7 @@ function DataList({ items, onEdit, onDelete }) {
             <ActionButton
               icon="trash-outline"
               color={COLORS.error}
-              label={`Delete ${item.name || item.title}`}
+              label={`Delete ${item.full_name || item.title || item.email}`}
               onPress={() => onDelete(item.id)}
             />
           )}
@@ -150,23 +120,72 @@ function DataList({ items, onEdit, onDelete }) {
 }
 
 export default function AdminDashboard() {
+  return (
+    <AuthGate role="admin">
+      <AdminDashboardContent />
+    </AuthGate>
+  );
+}
+
+function AdminDashboardContent() {
   const router = useRouter();
+  const { user, profile } = useAuth();
   const { width } = useWindowDimensions();
 
   const isDesktop = width >= 900;
 
-  const [data] = useState(MOCK_DB);
-  const { admin, users, services } = data;
-
+  const [users, setUsers] = useState([]);
+  const [services, setServices] = useState([]);
+  const [dataLoading, setDataLoading] = useState(true);
+  const [dataError, setDataError] = useState("");
+  const [reloadCount, setReloadCount] = useState(0);
   const [activeModule, setActiveModule] = useState("Overview");
-
   const [profileOpen, setProfileOpen] = useState(false);
-
   const [search, setSearch] = useState("");
-  const [message, setMessage] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
 
-  const filteredUsers = users.filter((user) =>
-    `${user.name} ${user.email}`
+  const displayName =
+    profile?.full_name || user?.email?.split("@")[0] || "Administrator";
+  const email = user?.email || profile?.email || "";
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadDashboard() {
+      try {
+        const [userRows, serviceRows] = await Promise.all([
+          getUsers(),
+          getServices(),
+        ]);
+        if (active) {
+          setUsers(userRows);
+          setServices(serviceRows);
+        }
+      } catch (error) {
+        if (active) {
+          setDataError(error.message || "Could not load the dashboard.");
+        }
+      } finally {
+        if (active) setDataLoading(false);
+      }
+    }
+
+    loadDashboard();
+
+    return () => {
+      active = false;
+    };
+  }, [reloadCount]);
+
+  function retryDashboard() {
+    setDataLoading(true);
+    setDataError("");
+    setReloadCount((count) => count + 1);
+  }
+
+  const filteredUsers = users.filter((member) =>
+    `${member.full_name || ""} ${member.email || ""}`
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
@@ -174,29 +193,23 @@ export default function AdminDashboard() {
   function changeModule(module) {
     setActiveModule(module);
     setSearch("");
-    setMessage("");
     setProfileOpen(false);
   }
 
-  function handleDeleteUser(userId) {
-    setMessage(`Delete user ${userId}: coming soon.`);
-  }
+  async function handleLogout() {
+    if (loggingOut) return;
 
-  function handleAddService() {
-    setMessage("Add service: coming soon.");
-  }
+    setLoggingOut(true);
+    setLogoutError("");
 
-  function handleEditService(serviceId) {
-    setMessage(`Edit service ${serviceId}: coming soon.`);
-  }
-
-  function handleDeleteService(serviceId) {
-    setMessage(`Delete service ${serviceId}: coming soon.`);
-  }
-
-  function handleLogout() {
-    setProfileOpen(false);
-    router.replace("/");
+    try {
+      await logoutUser();
+      router.replace("/");
+    } catch (error) {
+      setLogoutError(error.message || "Could not sign out. Please try again.");
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   function renderContent() {
@@ -251,7 +264,7 @@ export default function AdminDashboard() {
               {filteredUsers.length} users found
             </Text>
 
-            <DataList items={filteredUsers} onDelete={handleDeleteUser} />
+            <DataList items={filteredUsers} onDelete={showSkippedFeature} />
           </>
         );
 
@@ -263,7 +276,7 @@ export default function AdminDashboard() {
 
               <Pressable
                 style={styles.primaryButton}
-                onPress={handleAddService}
+                onPress={showSkippedFeature}
                 accessibilityRole="button"
               >
                 <Ionicons name="add-outline" size={20} color={COLORS.white} />
@@ -274,8 +287,8 @@ export default function AdminDashboard() {
 
             <DataList
               items={services}
-              onEdit={handleEditService}
-              onDelete={handleDeleteService}
+              onEdit={showSkippedFeature}
+              onDelete={showSkippedFeature}
             />
           </>
         );
@@ -355,7 +368,7 @@ export default function AdminDashboard() {
           >
             <View style={styles.content}>
               <Text style={styles.heading}>
-                {activeModule === "Overview" ? "Welcome, Admin." : activeModule}
+                {activeModule === "Overview" ? `Welcome, ${displayName}.` : activeModule}
               </Text>
 
               <Text style={styles.subtitle}>
@@ -364,24 +377,21 @@ export default function AdminDashboard() {
                   : `Manage your HB+ ${activeModule.toLowerCase()}.`}
               </Text>
 
-              {renderContent()}
-
-              {message !== "" && (
-                <View style={styles.messageBox}>
-                  <Ionicons
-                    name="information-circle-outline"
-                    size={21}
-                    color={COLORS.primary}
-                  />
-
-                  <Text style={styles.messageText}>{message}</Text>
-
-                  <ActionButton
-                    icon="close-outline"
-                    label="Dismiss message"
-                    onPress={() => setMessage("")}
-                  />
+              {dataLoading ? (
+                <Text style={styles.muted} accessibilityLiveRegion="polite">
+                  Loading dashboard…
+                </Text>
+              ) : dataError ? (
+                <View style={styles.statusBox}>
+                  <Text style={styles.errorText} accessibilityRole="alert">
+                    {dataError}
+                  </Text>
+                  <Pressable onPress={retryDashboard} accessibilityRole="button">
+                    <Text style={styles.textLink}>Try again</Text>
+                  </Pressable>
                 </View>
+              ) : (
+                renderContent()
               )}
             </View>
           </ScrollView>
@@ -406,9 +416,9 @@ export default function AdminDashboard() {
                 </View>
 
                 <View style={styles.profileInfo}>
-                  <Text style={styles.listTitle}>{admin.name}</Text>
+                  <Text style={styles.listTitle}>{displayName}</Text>
 
-                  <Text style={styles.profileEmail}>{admin.email}</Text>
+                  <Text style={styles.profileEmail}>{email}</Text>
                 </View>
 
                 <Pressable
@@ -426,10 +436,18 @@ export default function AdminDashboard() {
 
               <View style={styles.menuDivider} />
 
+              {logoutError !== "" && (
+                <Text style={styles.errorText} accessibilityRole="alert">
+                  {logoutError}
+                </Text>
+              )}
+
               <Pressable
                 style={styles.logoutButton}
                 onPress={handleLogout}
+                disabled={loggingOut}
                 accessibilityRole="button"
+                accessibilityState={{ disabled: loggingOut }}
               >
                 <Ionicons
                   name="log-out-outline"
@@ -437,7 +455,9 @@ export default function AdminDashboard() {
                   color={COLORS.error}
                 />
 
-                <Text style={styles.logoutText}>Log out</Text>
+                <Text style={styles.logoutText}>
+                  {loggingOut ? "Signing out…" : "Log out"}
+                </Text>
               </Pressable>
             </View>
           </>
@@ -713,24 +733,24 @@ const styles = StyleSheet.create({
     color: COLORS.white,
   },
 
-  messageBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    padding: 12,
-    marginTop: 20,
-    backgroundColor: COLORS.lightGreen,
-    borderRadius: 8,
+  statusBox: {
+    padding: 20,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    gap: 12,
   },
 
-  messageText: {
-    flex: 1,
+  errorText: {
     fontSize: 13,
-    color: COLORS.primary,
+    lineHeight: 20,
+    color: COLORS.error,
+    marginBottom: 10,
   },
 
   profileBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0, 0, 0, 0.04)",
     zIndex: 10,
   },

@@ -4,21 +4,23 @@
     "slug": "hbplus",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "",
+    "icon": "./assets/images/logo.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true
     },
     "android": {
+      "package": "com.hbplus.demo",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE"
       }
     },
     "web": {
-      "favicon": "./assets/favicon.png",
-      "bundler": "metro"
+      "favicon": "./assets/images/logo.png",
+      "bundler": "metro",
+      "output": "single"
     },
-    "plugins": ["expo-router", "expo-status-bar"],
+    "plugins": ["expo-router", "expo-status-bar", "expo-web-browser"],
     "scheme": "hbplus"
   }
 }
